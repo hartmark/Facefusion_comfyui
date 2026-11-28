@@ -9,7 +9,7 @@ import numpy as np
 import onnxruntime as ort
 from numpy.typing import NDArray
 
-from ..providers import select_execution_providers
+from ..providers import create_session, select_execution_providers
 from ..utils import VisionFrame, get_model_path, ensure_model_exists
 from .constants import MODEL_URLS, MODEL_CONFIGS
 
@@ -40,7 +40,7 @@ class FaceOccluder:
             
             # Create ONNX session
             providers = select_execution_providers()
-            self.model_session = ort.InferenceSession(model_path, providers=providers)
+            self.model_session = create_session(model_path, providers)
             
             # print(f"[FaceOccluder] Model {self.model_name} loaded, running on: {self.model_session.get_providers()[0]}")
             return True

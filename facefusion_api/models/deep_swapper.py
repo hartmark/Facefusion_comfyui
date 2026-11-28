@@ -10,7 +10,7 @@ import onnxruntime as ort
 from numpy.typing import NDArray
 
 from ..detection import detect_faces
-from ..providers import select_execution_providers
+from ..providers import create_session, select_execution_providers
 from ..utils import Face, VisionFrame
 
 
@@ -75,9 +75,7 @@ class DeepFaceLiveSwapper:
 
     def initialize(self) -> None:
         providers = _select_execution_providers()
-        self.model_session = ort.InferenceSession(
-            str(self.model_path), providers=providers
-        )
+        self.model_session = create_session(self.model_path, providers)
         model_inputs = {
             model_input.name: model_input
             for model_input in self.model_session.get_inputs()

@@ -11,7 +11,7 @@ import onnx
 from onnx import numpy_helper
 from numpy.typing import NDArray
 
-from ..providers import select_execution_providers
+from ..providers import create_session, select_execution_providers
 from ..utils import VisionFrame, Face, get_model_path, ensure_model_exists, implode_pixel_boost, explode_pixel_boost
 from .constants import MODEL_URLS, MODEL_CONFIGS, WARP_TEMPLATES, FACE_MASK_AREA_SET, FACE_MASK_REGION_SET
 
@@ -49,7 +49,7 @@ class LocalFaceSwapper:
             
             # Create ONNX session
             providers = select_execution_providers()
-            self.model_session = ort.InferenceSession(model_path, providers=providers)
+            self.model_session = create_session(model_path, providers)
             
             # Load model_initializer for inswapper models
             model_type = self.model_config.get('type')
@@ -67,10 +67,10 @@ class LocalFaceSwapper:
                     print(f"[LocalFaceSwapper] Downloading embedding converter: {converter_name}")
                     converter_url = MODEL_URLS.get(converter_name)
                     if converter_url and ensure_model_exists(f'{converter_name}.onnx', converter_url):
-                        self.embedding_converter_session = ort.InferenceSession(converter_path, providers=providers)
+                        self.embedding_converter_session = create_session(converter_path, providers)
                         print(f"[LocalFaceSwapper] Loaded embedding converter: {converter_name}")
                 else:
-                    self.embedding_converter_session = ort.InferenceSession(converter_path, providers=providers)
+                    self.embedding_converter_session = create_session(converter_path, providers)
                     print(f"[LocalFaceSwapper] Loaded embedding converter: {converter_name}")
             
             # print(f"[LocalFaceSwapper] Model {self.model_name} loaded successfully")
