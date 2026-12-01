@@ -1,3 +1,4 @@
+from .nodes.latest_image import FaceFusionLatestImage, FaceFusionCompareImage
 from .core import (
 	SwapFaceImage, SwapFaceVideo,
 	AdvancedSwapFaceImage, AdvancedSwapFaceVideo, DeepSwapFaceImage,
@@ -10,6 +11,8 @@ install_comfy_hooks()
 
 NODE_CLASS_MAPPINGS : NodeClassMapping =\
 {
+    'FaceFusionLatestImage': FaceFusionLatestImage,
+    'FaceFusionCompareImage': FaceFusionCompareImage,
 	# Basic API nodes
 	'SwapFaceImage': SwapFaceImage,
 	'SwapFaceVideo': SwapFaceVideo,
@@ -27,6 +30,8 @@ NODE_CLASS_MAPPINGS : NodeClassMapping =\
 
 NODE_DISPLAY_NAME_MAPPINGS : NodeDisplayNameMapping =\
 {
+    'FaceFusionLatestImage': 'FF 3.9.2: Swap Face (Image)',
+    'FaceFusionCompareImage': 'FF 3.9.2: Compare Presets (Image)',
 	# Basic API nodes
 	'SwapFaceImage': 'FF API: Swap Face (Image)',
 	'SwapFaceVideo': 'FF API: Swap Face (Video)',

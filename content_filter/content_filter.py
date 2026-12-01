@@ -4,6 +4,9 @@ Implements majority voting across 3 models to reduce false positives.
 """
 
 import os
+import hashlib
+from collections import OrderedDict
+from threading import Lock
 import cv2
 import numpy as np
 import requests
@@ -72,6 +75,8 @@ class ContentFilter:
         self.models_dir = models_dir
         os.makedirs(self.models_dir, exist_ok=True)
         
+        self._results = OrderedDict()
+        self._results_lock = Lock()
         self.sessions: Dict[str, ort.InferenceSession] = {}
         self._load_models()
     
@@ -140,6 +145,7 @@ class ContentFilter:
     
     def _load_models(self) -> None:
         """Load all NSFW detection models."""
+        self._results.clear()
         # Validate module integrity first
         if not self._validate_integrity():
             print("[ContentFilter] WARNING: Module integrity check failed!")
@@ -220,6 +226,20 @@ class ContentFilter:
         
         return normalized.astype(np.float32)
     
+    def _run_model(self, name: str, inputs: np.ndarray) -> np.ndarray:
+        session = self.sessions[name]
+        key = (session, inputs.shape, inputs.dtype.str, hashlib.sha256(inputs.tobytes()).digest())
+        with self._results_lock:
+            if key in self._results:
+                self._results.move_to_end(key)
+                return self._results[key]
+            result = session.run(None, {'input': inputs})[0]
+            self._results[key] = result
+            # Two frames across three models retain the recurring source portrait.
+            if len(self._results) > 6:
+                self._results.popitem(last=False)
+            return result
+
     def _detect_nsfw_1(self, frame: np.ndarray) -> bool:
         """Detect NSFW using model 1."""
         if 'nsfw_1' not in self.sessions:
@@ -227,7 +247,7 @@ class ContentFilter:
         
         try:
             preprocessed = self._preprocess(frame, 'nsfw_1')
-            detection = self.sessions['nsfw_1'].run(None, {'input': preprocessed})[0]
+            detection = self._run_model('nsfw_1', preprocessed)
             
             # Max score from detection columns 4+
             detection_score = np.max(np.amax(detection[:, 4:], axis=1))
@@ -245,7 +265,7 @@ class ContentFilter:
         
         try:
             preprocessed = self._preprocess(frame, 'nsfw_2')
-            detection = self.sessions['nsfw_2'].run(None, {'input': preprocessed})[0]
+            detection = self._run_model('nsfw_2', preprocessed)
             
             # Get first element (batch output)
             if len(detection.shape) > 1:
@@ -267,7 +287,7 @@ class ContentFilter:
         
         try:
             preprocessed = self._preprocess(frame, 'nsfw_3')
-            detection = self.sessions['nsfw_3'].run(None, {'input': preprocessed})[0]
+            detection = self._run_model('nsfw_3', preprocessed)
             
             # Get first element (batch output)
             if len(detection.shape) > 1:

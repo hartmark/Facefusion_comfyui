@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/facefusion/facefusion",
+  "tag": "3.9.2",
+  "commit": "decc6c9d8f8e014878624452c6e8fe208726b4ec",
+  "modifications": "None. Host integration lives outside this vendored directory."
+}
