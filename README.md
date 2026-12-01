@@ -4,13 +4,24 @@
 
 Advanced face swapping for ComfyUI with **local ONNX inference** - no API required!
 
+## Fork status and tested backends
+
+The original upstream, `huygiatrng/Facefusion_comfyui`, appears inactive or unavailable:
+both its repository and maintainer profile return 404 as of 2026-12-01. No replacement
+upstream has been verified. This fork preserves the existing implementation and local fixes.
+
+The maintainer has verified the deployed integration on **CPU and AMD GPUs**. Use an
+ONNX Runtime build and execution provider matching your hardware; the CUDA-oriented
+dependency defaults are not an AMD installation recipe. The deployed setup includes
+the fork's provider-selection and ONNX Runtime installation fixes.
+
 ## 🚀 Quick Start
 
 ### Installation
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone https://github.com/huygiatrng/Facefusion_comfyui.git
+git clone https://github.com/hartmark/Facefusion_comfyui.git
 cd Facefusion_comfyui
 pip install -r requirements.txt
 ```
