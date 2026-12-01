@@ -2,4 +2,7 @@ httpx
 httpx-retries
 opencv-python
 onnx
-onnxruntime-gpu
+numpy
+scipy
+tqdm
+# Install the ONNX Runtime build for your hardware separately (see README).
