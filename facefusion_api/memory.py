@@ -43,7 +43,12 @@ def _caches() -> List[Callable[[], int]]:
 		detector.FaceDetector._create_anchors.cache_clear()
 		return 0
 
+	def clear_latest():
+		engine = sys.modules.get(__package__.rsplit('.', 1)[0] + '.facefusion_engine')
+		return engine.release_sessions() if engine is not None else 0
+
 	clears = [
+		clear_latest,
 		clear_dict(detector, '_detector_instances'),
 		clear_detector_anchors,
 		clear_swapper,
@@ -104,3 +109,16 @@ def install_comfy_hooks() -> bool:
 	mm.unload_all_models = unload_all_models
 	mm.free_memory = free_memory
 	return True
+
+
+def reserve_latest_memory():
+	"""Admit a cold ONNX session set through ComfyUI's normal memory manager.
+
+	The default 3.9.2 detector/landmark/mask/swap pipeline peaked near 5 GiB.
+	This is requested only when constructing a GPU session, never on a fully
+	cached image. Empty Torch's unused allocator cache before moving weights.
+	"""
+	from comfy import model_management as mm
+	mm.soft_empty_cache(force=True)
+	mm.free_memory(6 * 1024**3, mm.get_torch_device())
+	mm.soft_empty_cache(force=True)

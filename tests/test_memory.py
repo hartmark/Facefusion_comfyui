@@ -59,6 +59,13 @@ class ReleaseTests(unittest.TestCase):
 	def test_nothing_cached_releases_nothing(self):
 		self.assertEqual(self.memory.release_onnx_sessions(), 0)
 
+	def test_latest_engine_sessions_are_released_by_same_hook(self):
+		engine = types.SimpleNamespace(release_sessions=mock.Mock(return_value=4))
+		name = self.memory.__package__.rsplit('.', 1)[0] + '.facefusion_engine'
+		with mock.patch.dict(sys.modules, {name: engine}):
+			self.assertEqual(self.memory.release_onnx_sessions(), 4)
+		engine.release_sessions.assert_called_once_with()
+
 
 class HookTests(unittest.TestCase):
 	@classmethod

@@ -72,21 +72,24 @@ pinned to release `3.9.2`, commit `decc6c9d8f8e014878624452c6e8fe208726b4ec`.
 Its unmodified source and license are in `vendor/facefusion-3.9.2/`.
 The original nodes retain their existing implementation and workflow schemas.
 
-The new node runs in a child process using ComfyUI's Python and installed ONNX
-Runtime. This isolates upstream's global module/state caches from ComfyUI and
-other node packs. It supports AlphaFace, HRFFA landmarks, Pixel Boost, the mask
-presets described below, optional GFPGAN/CodeFormer/GPEN enhancement and LivePortrait
-expression restoration. Target batches use the first source face, as the legacy
-image nodes do. `many` processes every detected target face.
+The node runs **inside ComfyUI's process**, using its installed ONNX Runtime,
+just like the legacy image nodes. Compatible detector, landmark, mask and swapper
+sessions are reused across images. The existing ComfyUI memory hooks release
+both legacy and 3.9.2 sessions on explicit model unload or when ComfyUI still
+needs VRAM after its normal model management. The node does not unconditionally
+offload the text encoder, sampler or VAE before a swap. No background worker or
+idle timeout is involved. On cold GPU session creation it requests 6 GiB of
+headroom through ComfyUI's normal memory manager (the measured default pipeline
+peaks near 5 GiB); unused Torch allocator cache is released first. Cached images
+do not repeat this reservation. Optional models can require more memory.
 
-On POSIX systems the private worker keeps CPU content-model sessions and their
-six-entry raw-score cache warm between requests. GPU model sessions are released
-before replying, so the sampler can reclaim their memory. The worker exits after
-10 idle minutes or when its parent closes the pipe; no network service is opened.
-It restarts when model assets or runtime settings change. Set `reuse_worker` to
-`false` in `facefusion-runtime.json` to use a fresh process for every request.
-Windows uses the fresh-process path. A ROCm context can still retain some VRAM
-between calls even after its model sessions are released.
+The engine supports AlphaFace, HRFFA landmarks, Pixel Boost, the mask presets
+below, optional GFPGAN/CodeFormer/GPEN enhancement and LivePortrait expression
+restoration. Target batches use the first source face; `many` processes every
+detected target face. Calls and memory cleanup are serialized because upstream
+uses shared state. Changing provider, model directory or model assets invalidates
+cached sessions. Model hashes are checked on first use and after asset changes;
+unchanged assets do not require hashing again for every image.
 
 Install `requirements.txt` plus **one** ONNX Runtime distribution suitable for
 your hardware. Importing this node pack no longer installs or uninstalls packages.
@@ -108,13 +111,12 @@ reported as `no_target_faces`; a missing source face remains an error.
 
 Image processing requires `curl` for bounded, atomic model downloads. On a slow
 network model mount, the optional ignored file `facefusion-runtime.json` beside
-`facefusion_worker.py` can set `{"model_directory": "/absolute/local/model/cache"}`.
+`facefusion_engine.py` can set `{"model_directory": "/absolute/local/model/cache"}`.
 `FACEFUSION_MODEL_DIRECTORY` overrides that path. Copies in a local cache undergo
 the same upstream hash checks; no changes to the shared model mount are needed.
 Content analysis always runs on CPU to bound GPU memory; detection, landmarks,
 recognition and swapping use the selected provider. Identical classifier inputs
 reuse raw scores in a six-entry cache, while upstream thresholds run every time.
-The GPU node offloads ComfyUI's sampler/encoder/VAE models before starting ORT.
 For compatibility with the deployed ORT 1.22 ROCm build and newer MIOpen,
 HRFFA and LivePortrait sessions use basic graph optimizations. This avoids
 extended-fusion workspace errors observed in the AMD test suite. Other model
