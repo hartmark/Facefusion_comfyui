@@ -51,6 +51,7 @@ models/**/*.bin
 *.log
 *.cache
 .install_complete
+facefusion-runtime.json
 
 # OS
 .DS_Store

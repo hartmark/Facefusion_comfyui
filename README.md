@@ -23,20 +23,25 @@ the fork's provider-selection and ONNX Runtime installation fixes.
 cd ComfyUI/custom_nodes
 git clone https://github.com/hartmark/Facefusion_comfyui.git
 cd Facefusion_comfyui
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
+# Install ONE ONNX Runtime build for your hardware if none is installed.
+# CPU: python -m pip install onnxruntime
 ```
 
-Restart ComfyUI. Nodes will appear under `FaceFusion` and `FaceFusion API`.
+Restart ComfyUI. The pinned engine appears under `FaceFusion/3.9.2`; legacy
+nodes remain under their existing categories. Keep an existing accelerated
+ONNX Runtime build when installing the requirements.
 
 ### Basic Usage
 
 1. Add "Load Image" nodes for source (face) and target (body) images
-2. Add **"FF: Advanced Swap Face (Image)"** node
-3. Connect images and set `api_token` to `-1` (local mode - default)
+2. Add **"FF 3.9.2: Swap Face (Image)"**
+3. Connect the source and target images; select a provider or use `auto`
 4. Choose model: `hyperswap_1c_256` (recommended)
 5. Connect to "Preview Image" and run!
 
-First run downloads models (~200MB), then everything runs locally.
+First use downloads the selected models; subsequent processing is local.
+The older API nodes keep their `api_token: -1` local mode.
 
 ---
 
@@ -44,8 +49,10 @@ First run downloads models (~200MB), then everything runs locally.
 
 ### Face Swapping
 
-- **SwapFaceImage** - Basic image face swap
-- **AdvancedSwapFaceImage** ⭐ - Full control with all options (recommended)
+- **FaceFusionLatestImage** - Pinned FaceFusion 3.9.2 image engine
+- **FaceFusionCompareImage** - Compare presets on identical targets
+- **SwapFaceImage** - Basic legacy image face swap
+- **AdvancedSwapFaceImage** - Full control with the legacy image engine
 - **AdvancedSwapFaceVideo** - Video face swapping with parallel processing
 - **DeepSwapFaceImage** - DeepFaceLive `.dfm` model support (single images and batches)
 - **FaceSwapApplier** - Swap specific detected faces
@@ -58,7 +65,93 @@ First run downloads models (~200MB), then everything runs locally.
 
 ---
 
-## ⚙️ Key Parameters
+## Pinned FaceFusion 3.9.2 engine (node package 1.4.0)
+
+The **FF 3.9.2: Swap Face (Image)** node adds the official upstream image engine,
+pinned to release `3.9.2`, commit `decc6c9d8f8e014878624452c6e8fe208726b4ec`.
+Its unmodified source and license are in `vendor/facefusion-3.9.2/`.
+The original nodes retain their existing implementation and workflow schemas.
+
+The node runs **inside ComfyUI's process**, using its installed ONNX Runtime,
+just like the legacy image nodes. Compatible detector, landmark, mask and swapper
+sessions are reused across images. The existing ComfyUI memory hooks release
+both legacy and 3.9.2 sessions on explicit model unload. Under GPU pressure,
+the 3.9.2 GPU cache is reclaimed before moving Torch weights to RAM; CPU-only
+classifier sessions and their score cache remain warm. The node does not unconditionally
+offload the text encoder, sampler or VAE before a swap. No background worker or
+idle timeout is involved. On cold GPU session creation it requests 6 GiB of
+headroom through ComfyUI's normal memory manager, trying the smaller resident
+models before evicting the largest (the measured default pipeline
+peaks near 5 GiB); unused Torch allocator cache is released first. Cached images
+do not repeat this reservation. Optional models can require more memory.
+
+The engine supports AlphaFace, HRFFA landmarks, Pixel Boost, the mask presets
+below, optional GFPGAN/CodeFormer/GPEN enhancement and LivePortrait expression
+restoration. Target batches use the first source face; `many` processes every
+detected target face. Calls and memory cleanup are serialized because upstream
+uses shared state. Changing provider, model directory or model assets invalidates
+cached sessions. Model hashes are checked on first use and after asset changes;
+unchanged assets do not require hashing again for every image.
+
+Install `requirements.txt` plus **one** ONNX Runtime distribution suitable for
+your hardware. Importing this node pack no longer installs or uninstalls packages.
+Existing ROCm/CUDA/CPU installations are preserved. In particular, do not replace
+a working `onnxruntime-rocm` build with `onnxruntime-gpu` (which targets NVIDIA).
+Upstream's own dependency pins are recorded for provenance and are not installed
+automatically. The AMD compatibility path uses the existing ROCm 1.22.1 runtime;
+this is not a claim that every newer ONNX Runtime build supports ROCm.
+
+Models are downloaded on demand into `ComfyUI/models/facefusion-3.9.2/` and
+validated against upstream hash files. First use includes downloads and session
+startup; allow it to finish. Choose a provider explicitly to test CPU or AMD;
+`auto` prefers an available ROCm/CUDA/CoreML/DirectML provider, otherwise CPU.
+`migraphx` is explicit because model compilation and compatibility differ.
+Provider availability does not guarantee every model can execute on that provider;
+errors are surfaced instead of silently returning an unchanged image.
+An image with zero detected target faces passes through unchanged and is
+reported as `no_target_faces`; a missing source face remains an error.
+
+Image processing requires `curl` for bounded, atomic model downloads. On a slow
+network model mount, the optional ignored file `facefusion-runtime.json` beside
+`facefusion_engine.py` can set `{"model_directory": "/absolute/local/model/cache"}`.
+`FACEFUSION_MODEL_DIRECTORY` overrides that path. Copies in a local cache undergo
+the same upstream hash checks; no changes to the shared model mount are needed.
+Content analysis always runs on CPU to bound GPU memory; detection, landmarks,
+recognition and swapping use the selected provider. Identical classifier inputs
+reuse raw scores in a six-entry cache, while upstream thresholds run every time.
+For compatibility with the deployed ORT 1.22 ROCm build and newer MIOpen,
+HRFFA and LivePortrait sessions use basic graph optimizations. This avoids
+extended-fusion workspace errors observed in the AMD test suite. Other model
+sessions retain their normal optimization level.
+
+**FF 3.9.2: Compare Presets (Image)** evaluates a JSON list of image-node options
+against the same targets, reusing model sessions within that request. For example:
+
+```json
+[{"mask_preset":"occlusion"},{"mask_preset":"full"},{"mask_preset":"full-preserve-mouth"}]
+```
+
+Outputs are ordered by target image, then preset. `measurements_json` identifies
+successful and failed presets and records processing times and newly initialized session
+providers. A failed preset does not silently become an unchanged image.
+Per-preset processing time includes detection, swapping and postprocessing,
+including their lazy session initialization. Asset validation/download, content
+analysis, Python startup and queue delay are excluded; measure complete graph
+latency separately.
+Session reuse preserves classifier raw-score caching and invalidates face
+landmarks when detector/landmarker settings change. It does not share state
+with the main ComfyUI process.
+
+For hands, start with `occlusion`. For an open mouth, tongue or jewelry, compare
+`preserve-mouth` and `full-preserve-mouth` against `full` with enhancement off.
+Pixel Boost increases the number of inference tiles; 1024 is not necessarily a
+better result for every input. Evaluate identity, occlusion and mouth details
+separately before choosing a production preset. The upstream content analysis
+remains active in the new engine.
+
+---
+
+## ⚙️ Legacy Node Parameters
 
 ### api_token
 - `-1` = Local inference (default) ✅ No internet required
@@ -128,7 +221,12 @@ Edge padding for box mask: `top,right,bottom,left`
 | **Hands/objects near face** | Box + Occlusion | Preserves hands covering face |
 | **Precise face boundary** | Box + Region | Better edge handling with hair |
 | **Mouth preservation** | Box + Region (`skin,nose`) | Keeps original mouth |
-| **Full quality** | Box + Occlusion + Region | Best quality, slower |
+| **All masks (`full`)** | Box + Occlusion + Region | Selective regions; compare identity and detail preservation |
+
+These are starting points, not a universal quality ranking. Region masks are
+semantic predictions: check the actual result around hands, teeth, tongues and
+piercings. Mouth preservation keeps more of the target identity around the lips.
+Enhancement and expression restoration can change those details again.
 
 ### face_selector_mode
 - `one` - Single face (use face_position to select)
@@ -205,7 +303,7 @@ the swapped region instead of wrapping to black during `uint8` conversion.
 ### For Speed
 - Model: `inswapper_128_fp16`
 - Pixel Boost: `256x256` or `512x512`
-- GPU with CUDA enabled
+- A supported GPU provider, such as CUDA or ROCm
 
 ### For Quality
 - Model: `hyperswap_1c_256` or `simswap_unofficial_512`
@@ -232,7 +330,7 @@ the swapped region instead of wrapping to black during `uint8` conversion.
 - Process fewer faces (`mode='one'`)
 
 ### Slow Performance
-- Enable GPU/CUDA
+- Select an available GPU provider and matching ONNX Runtime build
 - Use faster model (`inswapper_128_fp16`)
 - Lower pixel boost resolution
 
