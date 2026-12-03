@@ -61,6 +61,28 @@ class EngineLifecycleTests(unittest.TestCase):
         initializer.cache_clear.assert_called()
         store.clear_faces.assert_called()
 
+    def test_gpu_reclaim_preserves_cpu_classifier_sessions_and_scores(self):
+        class Session:
+            def __init__(self, providers):self.providers=providers
+            def get_providers(self):return self.providers
+        cpu=Session(['CPUExecutionProvider']);gpu=Session(['ROCMExecutionProvider','CPUExecutionProvider'])
+        cpu_ref,gpu_ref=weakref.ref(cpu),weakref.ref(gpu)
+        cache=cache_module.RawScoreCache()
+        cache.run(cpu,'guard',np.zeros(1),lambda:np.ones(1))
+        manager=types.SimpleNamespace(INFERENCE_POOL_SET={'cli':{'guard':{'cpu':cpu},'face':{'gpu':gpu}},'ui':{}},resolve_static_inference_providers=types.SimpleNamespace(cache_clear=Mock()))
+        facefusion=types.ModuleType('facefusion');facefusion.face_store=types.SimpleNamespace(clear_faces=Mock())
+        helper=types.ModuleType('facefusion.model_helper');helper.get_static_model_initializer=types.SimpleNamespace(cache_clear=Mock())
+        del cpu,gpu
+        with patch.dict(sys.modules,{'facefusion':facefusion,'facefusion.inference_manager':manager,'facefusion.model_helper':helper}),patch.object(engine,'_SCORE_CACHE',cache):
+            self.assertEqual(engine.release_sessions(gpu_only=True),1)
+            self.assertIsNone(gpu_ref())
+            self.assertIsNotNone(cpu_ref())
+            self.assertTrue(cache.values)
+            self.assertEqual(list(manager.INFERENCE_POOL_SET['cli']),['guard'])
+            self.assertEqual(engine.release_sessions(),1)
+            self.assertIsNone(cpu_ref())
+            self.assertFalse(cache.values)
+
 
 if __name__ == '__main__':
     unittest.main()

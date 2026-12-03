@@ -75,11 +75,13 @@ The original nodes retain their existing implementation and workflow schemas.
 The node runs **inside ComfyUI's process**, using its installed ONNX Runtime,
 just like the legacy image nodes. Compatible detector, landmark, mask and swapper
 sessions are reused across images. The existing ComfyUI memory hooks release
-both legacy and 3.9.2 sessions on explicit model unload or when ComfyUI still
-needs VRAM after its normal model management. The node does not unconditionally
+both legacy and 3.9.2 sessions on explicit model unload. Under GPU pressure,
+the 3.9.2 GPU cache is reclaimed before moving Torch weights to RAM; CPU-only
+classifier sessions and their score cache remain warm. The node does not unconditionally
 offload the text encoder, sampler or VAE before a swap. No background worker or
 idle timeout is involved. On cold GPU session creation it requests 6 GiB of
-headroom through ComfyUI's normal memory manager (the measured default pipeline
+headroom through ComfyUI's normal memory manager, trying the smaller resident
+models before evicting the largest (the measured default pipeline
 peaks near 5 GiB); unused Torch allocator cache is released first. Cached images
 do not repeat this reservation. Optional models can require more memory.
 

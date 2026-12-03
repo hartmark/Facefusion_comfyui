@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 _HOOK_MARK = '_facefusion_releases_onnx_sessions'
 
 
-def _caches() -> List[Callable[[], int]]:
+def _caches(gpu_only=False) -> List[Callable[[], int]]:
 	"""One clear function per session cache; each returns how many entries it dropped."""
 	from .detection import detector
 	from .models import deep_swapper, occluder, parser, swapper
@@ -45,7 +45,7 @@ def _caches() -> List[Callable[[], int]]:
 
 	def clear_latest():
 		engine = sys.modules.get(__package__.rsplit('.', 1)[0] + '.facefusion_engine')
-		return engine.release_sessions() if engine is not None else 0
+		return engine.release_sessions(gpu_only=gpu_only) if engine is not None else 0
 
 	clears = [
 		clear_latest,
@@ -66,9 +66,9 @@ def _caches() -> List[Callable[[], int]]:
 	return clears
 
 
-def release_onnx_sessions() -> int:
+def release_onnx_sessions(gpu_only=False) -> int:
 	"""Drop every cached ONNX Runtime session. Returns the number of model instances released."""
-	released = sum(clear() for clear in _caches())
+	released = sum(clear() for clear in _caches(gpu_only=gpu_only))
 	if released:
 		gc.collect()
 		logger.info('[FaceFusion] released %d cached ONNX model(s)', released)
@@ -94,13 +94,23 @@ def install_comfy_hooks() -> bool:
 		return result
 
 	def free_memory(memory_required, device, *args, **kwargs):
+		# Reclaim the external GPU cache before moving large Torch weights to RAM.
+		# Legacy caches retain their existing fallback; CPU classifiers stay warm.
+		engine = sys.modules.get(__package__.rsplit('.', 1)[0] + '.facefusion_engine')
+		try:
+			short_before = device is not None and getattr(device, 'type', 'cpu') != 'cpu' and mm.get_free_memory(device) < memory_required
+		except Exception:
+			short_before = False
+		if short_before:
+			if engine is not None and engine.release_sessions(gpu_only=True):
+				mm.soft_empty_cache(force=True)
 		result = original_free_memory(memory_required, device, *args, **kwargs)
 		try:
 			short = device is not None and getattr(device, 'type', 'cpu') != 'cpu' \
 				and mm.get_free_memory(device) < memory_required
 		except Exception:
 			short = False
-		if short and release_onnx_sessions():
+		if short and release_onnx_sessions(gpu_only=True):
 			mm.soft_empty_cache(force=True)
 		return result
 
@@ -119,6 +129,16 @@ def reserve_latest_memory():
 	cached image. Empty Torch's unused allocator cache before moving weights.
 	"""
 	from comfy import model_management as mm
+	mm.synchronize()
 	mm.soft_empty_cache(force=True)
-	mm.free_memory(6 * 1024**3, mm.get_torch_device())
+	device = mm.get_torch_device()
+	models = [m for m in mm.current_loaded_models if m.device == device and not m.is_dead()]
+	# Try the smaller models first. In Ping's graph the largest is the encoder;
+	# preserving it avoids copying several GiB back to RAM for every image.
+	keep = [max(models, key=lambda m: m.model_memory())] if models else []
+	mm.free_memory(6 * 1024**3, device, keep_loaded=keep)
+	mm.soft_empty_cache(force=True)
+	if mm.get_free_memory(device) < 6 * 1024**3:
+		mm.free_memory(6 * 1024**3, device)
+	mm.synchronize()
 	mm.soft_empty_cache(force=True)

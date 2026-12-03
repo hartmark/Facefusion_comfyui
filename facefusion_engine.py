@@ -43,19 +43,25 @@ def _serialized(fn):
 
 
 @_serialized
-def release_sessions():
+def release_sessions(gpu_only=False):
     """Called by the existing ComfyUI memory hooks, not after every image."""
     global _PREVIOUS_SETTINGS
     manager = sys.modules.get('facefusion.inference_manager')
     if manager is None:
         return 0
-    sessions = {id(session) for pool in manager.INFERENCE_POOL_SET.values()
-                for context in pool.values() for session in context.values()}
-    # Score keys own session references, so clear them before dropping arenas.
-    if _SCORE_CACHE is not None:
-        _SCORE_CACHE.clear()
+    sessions = set()
     for pool in manager.INFERENCE_POOL_SET.values():
-        pool.clear()
+        for context, models in list(pool.items()):
+            for name, session in list(models.items()):
+                if not gpu_only or any(p != 'CPUExecutionProvider' for p in session.get_providers()):
+                    sessions.add(id(session))
+                    del models[name]
+            if not models:
+                del pool[context]
+    # Score keys refer only to CPU classifiers. Keep them on GPU-only reclaim;
+    # explicit unload still drops every session reference and host arena.
+    if not gpu_only and _SCORE_CACHE is not None:
+        _SCORE_CACHE.clear()
     manager.resolve_static_inference_providers.cache_clear()
     from facefusion import face_store
     from facefusion.model_helper import get_static_model_initializer
